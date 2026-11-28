@@ -8,6 +8,7 @@ A free, browser-based 2D floor plan editor you can **host in your homelab and de
 - 📐 **Room areas** — close a loop of walls and the room's net floor area (m²) appears inside it
 - 🏠 **Whole-house total** — total m² of all rooms on all floors, top-right corner
 - 🗂️ **Layout versions** — duplicate the plan, try alternatives ("Open kitchen", "Bigger bedroom"…) and switch between them
+- 🔗 **Guest links** — share one layout with a friend, architect or builder as *view only* or *can edit*; switch it off any time
 - 🐳 **Homelab ready** — one Docker container, data in a folder, optional shared password, daily backups
 
 > **Credit:** This project is heavily inspired by (and shares its name with) the original [Arcada](https://github.com/mehanix/arcada) floor planner. We rewrote the entire codebase from scratch with a different tech stack and added new features.
@@ -115,6 +116,29 @@ Settings live in `docker-compose.yml`:
 - `data/backups/` — one snapshot per layout per day; deleted layouts' backups are kept so you can recover them
 
 To back up, copy the `data` folder. You can also download any layout as an `.arcada` file from the layout menu.
+
+### Sharing a layout with guests
+
+Click **Share** (next to the layout name) and pick:
+
+| Option | Guests can… |
+|---|---|
+| **Not shared** | nothing; only your household can open the layout (default) |
+| **View only** | look around, zoom, switch floors, see room areas, print |
+| **Can edit** | change this layout live together with you |
+
+Copy the link and send it. Guests:
+
+- only ever see the layout you shared; your other layouts are hidden
+- can't create, rename, delete or share layouts
+- don't need the household password
+- show up with a dashed avatar so you know who's a guest
+
+Switching to **Not shared** or **New link** kicks out anyone using the old link right away.
+
+> ⚠️ Set `APP_PASSWORD` if you share links. Without a password, anyone who can reach the planner has full access anyway, so guest limits only mean something with a password.
+
+If you opened one of your own guest links and are now stuck in guest view, go to `/leave-guest` to switch back.
 
 ### Behind a reverse proxy
 

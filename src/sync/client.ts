@@ -11,7 +11,7 @@
 import { create } from 'zustand';
 import { useStore, emptyFloor } from '../store';
 import type { FloorState } from '../types';
-import { applyOps, diffFloors, opKey, type ClientMsg, type Op, type PeerInfo, type ServerMsg, type VersionInfo } from './ops';
+import { applyOps, diffFloors, opKey, type ClientMsg, type Op, type PeerInfo, type Role, type ServerMsg, type ShareMode, type VersionInfo } from './ops';
 
 export type ConnStatus = 'connecting' | 'online' | 'offline';
 
@@ -28,6 +28,11 @@ interface PresenceState {
   peers: Peer[];
   versions: VersionInfo[];
   versionId: string | null;
+  role: Role;
+  readOnly: boolean;
+  /** Set when a guest link was switched off while we were using it */
+  revoked: string | null;
+  passwordProtected: boolean;
 }
 
 const COLORS = ['#e8590c', '#d6336c', '#7048e8', '#1c7ed6', '#0ca678', '#f59f00', '#ae3ec9', '#2f9e44'];
@@ -51,7 +56,16 @@ export const usePresence = create<PresenceState>(() => ({
   peers: [],
   versions: [],
   versionId: null,
+  role: 'member',
+  readOnly: false,
+  revoked: null,
+  passwordProtected: false,
 }));
+
+function setAccess(role: Role, readOnly: boolean) {
+  usePresence.setState({ role, readOnly });
+  useStore.getState().setReadOnly(readOnly);
+}
 
 export const PROFILE_COLORS = COLORS;
 
@@ -142,7 +156,7 @@ function watchStore() {
     if (state.floors === lastSynced) return;
     const ops = diffFloors(lastSynced, state.floors);
     lastSynced = state.floors;
-    if (ops.length === 0 || !usePresence.getState().serverSeen) return;
+    if (ops.length === 0 || !usePresence.getState().serverSeen || usePresence.getState().readOnly) return;
     queueOps(ops);
   });
 }
@@ -150,7 +164,17 @@ function watchStore() {
 function handle(msg: ServerMsg) {
   switch (msg.t) {
     case 'welcome':
-      usePresence.setState({ clientId: msg.clientId });
+      usePresence.setState({ clientId: msg.clientId, passwordProtected: !!msg.passwordProtected });
+      setAccess(msg.role ?? 'member', !!msg.readOnly);
+      break;
+
+    case 'access':
+      setAccess(msg.role, msg.readOnly);
+      if (msg.readOnly) { queue.clear(); inflight.clear(); pendingKeys.clear(); }
+      break;
+
+    case 'revoked':
+      usePresence.setState({ revoked: msg.message });
       break;
 
     case 'versions':
@@ -255,8 +279,12 @@ function connect() {
   ws.onmessage = (ev) => {
     try { handle(JSON.parse(ev.data)); } catch (e) { console.error(e); }
   };
-  ws.onclose = () => {
+  ws.onclose = (ev) => {
     ws = null;
+    if (ev.code === 4003 || usePresence.getState().revoked) {
+      usePresence.setState({ status: 'offline', peers: [], revoked: usePresence.getState().revoked ?? 'This floor plan is no longer shared.' });
+      return; // link switched off — don't keep reconnecting
+    }
     usePresence.setState({ status: 'offline', peers: [] });
     if (!opened && !usePresence.getState().serverSeen) {
       // No server at all (e.g. static hosting) — local-only mode, keep probing slowly
@@ -302,6 +330,15 @@ export function renameVersion(id: string, name: string) {
 
 export function deleteVersion(id: string) {
   send({ t: 'version-delete', id });
+}
+
+export function shareVersion(id: string, mode: ShareMode, resetLink = false) {
+  send({ t: 'version-share', id, mode, resetLink });
+}
+
+export function shareUrl(token: string): string {
+  const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+  return new URL(`${base}s/${token}`, location.href).toString();
 }
 
 export function setProfile(name: string, color: string) {

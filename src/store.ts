@@ -43,7 +43,10 @@ interface Store {
   redoStack: FloorState[];
   clipboard: FurnitureItem | null;
   fileCreatedAt: string | null;
+  /** View-only guest: every editing action is ignored */
+  readOnly: boolean;
 
+  setReadOnly(v: boolean): void;
   setTool(t: Tool): void;
   setSnapSize(s: number): void;
   toggleLabels(): void;
@@ -83,7 +86,8 @@ interface Store {
 
 export const useStore = create<Store>((set, get) => {
   function upFloor(fn: (f: FloorState) => FloorState) {
-    const { fi, floors, undoStack } = get();
+    const { fi, floors, undoStack, readOnly } = get();
+    if (readOnly) return;
     const current = floors[fi];
     const newUndo = [...undoStack, cloneFloor(current)].slice(-50);
     set({
@@ -116,7 +120,9 @@ export const useStore = create<Store>((set, get) => {
     redoStack: [],
     clipboard: null,
     fileCreatedAt: null,
+    readOnly: false,
 
+    setReadOnly: (readOnly) => set(readOnly ? { readOnly, tool: Tool.Select, selectedId: null, wallStartId: null } : { readOnly }),
     setTool: (tool) => set({ tool, wallStartId: null, selectedId: null }),
     setSnapSize: (snapSize) => set({ snapSize }),
     toggleLabels: () => set(s => ({ labelsVisible: !s.labelsVisible })),
@@ -168,6 +174,7 @@ export const useStore = create<Store>((set, get) => {
     },
 
     splitWall(wallId, x, y) {
+      if (get().readOnly) return null;
       const f = get().floors[get().fi];
       const wall = f.walls.find(w => w.id === wallId);
       if (!wall) return null;
@@ -194,6 +201,7 @@ export const useStore = create<Store>((set, get) => {
     },
 
     addFurniture(item, cx, cy) {
+      if (get().readOnly) return 0;
       const id = newId();
       upFloor(f => ({
         ...f,
@@ -224,21 +232,22 @@ export const useStore = create<Store>((set, get) => {
       const { fi, floors } = get();
       const newFi = fi + by;
       if (newFi < 0) return;
+      if (newFi >= floors.length && get().readOnly) return; // guests can't add floors
       const newFloors = newFi >= floors.length ? [...floors, emptyFloor()] : floors;
       set({ fi: newFi, floors: newFloors, selectedId: null, wallStartId: null, undoStack: [], redoStack: [] });
     },
 
     removeFloor() {
-      const { fi, floors } = get();
-      if (floors.length <= 1) return false;
+      const { fi, floors, readOnly } = get();
+      if (readOnly || floors.length <= 1) return false;
       const newFi = Math.max(0, fi - 1);
       set({ fi: newFi, floors: floors.filter((_, i) => i !== fi), selectedId: null, wallStartId: null, undoStack: [], redoStack: [] });
       return true;
     },
 
     undo() {
-      const { fi, floors, undoStack, redoStack } = get();
-      if (undoStack.length === 0) return;
+      const { fi, floors, undoStack, redoStack, readOnly } = get();
+      if (readOnly || undoStack.length === 0) return;
       const current = floors[fi];
       const prev = undoStack[undoStack.length - 1];
       set({
@@ -250,8 +259,8 @@ export const useStore = create<Store>((set, get) => {
     },
 
     redo() {
-      const { fi, floors, undoStack, redoStack } = get();
-      if (redoStack.length === 0) return;
+      const { fi, floors, undoStack, redoStack, readOnly } = get();
+      if (readOnly || redoStack.length === 0) return;
       const current = floors[fi];
       const next = redoStack[redoStack.length - 1];
       set({
@@ -270,8 +279,8 @@ export const useStore = create<Store>((set, get) => {
     },
 
     pasteClipboard() {
-      const { clipboard } = get();
-      if (!clipboard) return;
+      const { clipboard, readOnly } = get();
+      if (!clipboard || readOnly) return;
       const id = newId();
       const pasted: FurnitureItem = { ...clipboard, id, x: clipboard.x + 20, y: clipboard.y + 20 };
       upFloor(f => ({ ...f, furniture: [...f.furniture, pasted] }));
@@ -295,6 +304,7 @@ export const useStore = create<Store>((set, get) => {
     },
 
     load(json) {
+      if (get().readOnly) return;
       const data = JSON.parse(json);
       set({
         floors: normalizeFloors(data.floors),

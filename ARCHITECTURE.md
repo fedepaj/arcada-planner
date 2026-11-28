@@ -271,6 +271,16 @@ Browser ──ops──▶ server (authoritative, saves to disk) ──ops──
 
 Each layout version is one file: `DATA_DIR/versions/<id>.json` (`{ id, name, createdAt, updatedAt, floors }`). Writes are debounced (1 s) and atomic (write temp file + rename). One backup per version per day goes to `DATA_DIR/backups/`. Clients join a version over the WebSocket; the current version is kept in the URL (`#v=<id>`), so a link opens the same layout for someone else.
 
+### Guests
+
+A layout version can carry `share: { mode: 'off' | 'view' | 'edit', token }`. Opening `/s/<token>` stores the token in an HttpOnly `arcada_guest` cookie and redirects to the layout. On every request and WebSocket message the server works out who is asking (`getAccess`):
+
+- a valid guest cookie → **guest** of exactly that layout (this wins, so an owner can test their own link)
+- an invalid or old guest cookie → blocked (*link not available*)
+- otherwise the password cookie (or no password configured) → **member**
+
+Guests get a version list with only their layout, are always joined to it, and can't send any `version-*` message. Their ops are rejected unless the layout's mode is `edit`. Rights are checked again on every message, so changing the mode or the link applies immediately: affected guests get an `access` update, or a `revoked` message and a closed socket. In the browser, read-only mode hides the editing tools and the furniture panel, turns left-drag/one-finger drag into panning, and the store ignores all mutations.
+
 ### Server (`server/index.ts`)
 
 Plain Node `http` + [`ws`](https://github.com/websockets/ws), bundled with esbuild into `dist-server/index.mjs`. It serves `dist/`, the WebSocket at `/ws`, `/api/versions`, `/api/versions/<id>/export` and `/healthz`. With `APP_PASSWORD` set, a login page sets an HttpOnly cookie (HMAC of the password) that's checked on every request and WebSocket upgrade.

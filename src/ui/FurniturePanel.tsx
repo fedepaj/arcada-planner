@@ -25,6 +25,7 @@ export function FurniturePanel() {
   const stageX     = useStore(s => s.stageX);
   const stageY     = useStore(s => s.stageY);
   const stageScale = useStore(s => s.stageScale);
+  const readOnly   = useStore(s => s.readOnly);
   const visibleCats = catalog.categories.map(c => c.name === 'Wall' ? { ...c, name: 'Openings' } : c);
   const current = visibleCats[catIndex];
 
@@ -39,6 +40,8 @@ export function FurniturePanel() {
     addFurniture(item, x, y);
     if (isMobile) setMobileOpen(false);
   }, [isMobile, stageX, stageY, stageScale, addFurniture]);
+
+  if (readOnly) return null; // view-only guests can't add furniture
 
   return (
     <>

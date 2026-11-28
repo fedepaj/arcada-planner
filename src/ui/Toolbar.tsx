@@ -27,7 +27,7 @@ function loadFromFile(onLoad: (json: string) => void) {
 }
 
 export function Toolbar() {
-  const { tool, setTool, snapSize, setSnapSize, labelsVisible, fi, toggleLabels, changeFloor, removeFloor, save, load } = useStore();
+  const { tool, setTool, snapSize, setSnapSize, labelsVisible, fi, toggleLabels, changeFloor, removeFloor, save, load, readOnly } = useStore();
   const [showHelp, setShowHelp] = useState(false);
 
   const toolBtn = (icon: React.ReactNode, label: string, t: Tool) => (
@@ -67,9 +67,9 @@ export function Toolbar() {
         <div className="toolbar-logo">A</div>
 
         <div className="tool-group">
-          {toolBtn(<MousePointer2 size={20} />, 'Select', Tool.Select)}
-          {toolBtn(<Minus size={20} />,         'Wall',   Tool.WallAdd)}
-          {toolBtn(<Eraser size={20} />,        'Erase',  Tool.Remove)}
+          {toolBtn(<MousePointer2 size={20} />, readOnly ? 'Move' : 'Select', Tool.Select)}
+          {!readOnly && toolBtn(<Minus size={20} />,  'Wall',   Tool.WallAdd)}
+          {!readOnly && toolBtn(<Eraser size={20} />, 'Erase',  Tool.Remove)}
         </div>
 
         <div className="tool-group">
@@ -77,9 +77,11 @@ export function Toolbar() {
             <button className="floor-arrow" title="Floor up"   onClick={() => changeFloor(1)}><ChevronUp size={14} /></button>
             <span className="floor-num">{fi}</span>
             <button className="floor-arrow" title="Floor down" onClick={() => changeFloor(-1)}><ChevronDown size={14} /></button>
-            <button className="floor-arrow floor-del" title="Delete floor" onClick={() => { if (!removeFloor()) alert('Cannot delete the only floor.'); }}>
-              <Trash2 size={12} />
-            </button>
+            {!readOnly && (
+              <button className="floor-arrow floor-del" title="Delete floor" onClick={() => { if (!removeFloor()) alert('Cannot delete the only floor.'); }}>
+                <Trash2 size={12} />
+              </button>
+            )}
           </div>
         </div>
 
@@ -104,7 +106,7 @@ export function Toolbar() {
 
         <div className="tool-group toolbar-bottom">
           {actionBtn(<Save size={20} />,       'Save',  () => saveToFile(save()))}
-          {actionBtn(<FolderOpen size={20} />, 'Load',  () => loadFromFile(load))}
+          {!readOnly && actionBtn(<FolderOpen size={20} />, 'Load',  () => loadFromFile(load))}
           {actionBtn(<Printer size={20} />,    'Print', () => window.print())}
           {actionBtn(<HelpCircle size={20} />, 'Help',  () => setShowHelp(true))}
         </div>
@@ -120,6 +122,7 @@ export function Toolbar() {
               <li><b>Split wall:</b> Wall tool → click on an existing wall (or finish a new wall on top of one)</li>
               <li><b>Rooms:</b> Close a loop of walls and the room's floor area (m²) appears inside it. The whole-house total is in the top-right corner.</li>
               <li><b>Layouts:</b> Use the layout menu (top left) to duplicate the plan, try alternatives and switch between them.</li>
+              <li><b>Guests:</b> Click <i>Share</i> to send a view-only or editable link for the current layout.</li>
               <li><b>Together:</b> Everyone who opens the same address sees changes and cursors live. Click your avatar to change name/colour.</li>
               <li><b>Toggle exterior:</b> Right-click on wall</li>
               <li><b>Pan:</b> Right-click drag</li>
