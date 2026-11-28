@@ -11,6 +11,10 @@
 *.json text eol=lf
 *.md text eol=lf
 
+# Shell scripts run inside Linux containers: CRLF breaks the shebang
+*.sh text eol=lf
+Dockerfile text eol=lf
+
 # Mark SVG assets as binary to avoid diff noise
 *.svg binary
 
