@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Copy, Download, FilePlus2, Layers, Pencil, Trash2, Check, X } from 'lucide-react';
+import {
+  ChevronDown, Copy, Download, FilePlus2, Layers, Pencil, Trash2, Check, X,
+  Share2, Link2, Eye, PenLine, Lock, RefreshCw, AlertTriangle,
+} from 'lucide-react';
 import {
   usePresence, joinVersion, createVersion, renameVersion, deleteVersion, setProfile, PROFILE_COLORS,
+  shareVersion, shareUrl,
 } from '../sync/client';
+import type { ShareMode } from '../sync/ops';
 
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -75,7 +80,14 @@ function VersionMenu() {
                   ) : (
                     <>
                       <button className="vd-pick" onClick={() => { joinVersion(v.id); setOpen(false); }}>
-                        <span className="vd-name">{v.name}</span>
+                        <span className="vd-name">
+                          {v.name}
+                          {v.share && v.share.mode !== 'off' && (
+                            <span className="vd-shared" title={v.share.mode === 'edit' ? 'Shared with guests (can edit)' : 'Shared with guests (view only)'}>
+                              <Link2 size={11} /> {v.share.mode === 'edit' ? 'guests edit' : 'guests view'}
+                            </span>
+                          )}
+                        </span>
                         <span className="vd-meta">
                           edited {timeAgo(v.updatedAt)}
                           {here.map(p => <i key={p.id} className="vd-dot" style={{ background: p.color }} title={`${p.name} is here`} />)}
@@ -103,6 +115,87 @@ function VersionMenu() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// ── Share with guests ─────────────────────────────────────────
+const SHARE_OPTIONS: { mode: ShareMode; icon: React.ReactNode; title: string; text: string }[] = [
+  { mode: 'off',  icon: <Lock size={18} />,    title: 'Not shared',   text: 'Only your household can open this layout.' },
+  { mode: 'view', icon: <Eye size={18} />,     title: 'View only',    text: 'Guests can look around, zoom, switch floors and print.' },
+  { mode: 'edit', icon: <PenLine size={18} />, title: 'Can edit',     text: 'Guests can change this layout together with you.' },
+];
+
+function ShareDialog({ onClose }: { onClose: () => void }) {
+  const versions = usePresence(s => s.versions);
+  const versionId = usePresence(s => s.versionId);
+  const peers = usePresence(s => s.peers);
+  const passwordProtected = usePresence(s => s.passwordProtected);
+  const v = versions.find(x => x.id === versionId);
+  const [copied, setCopied] = useState(false);
+  if (!v) return null;
+  const mode = v.share?.mode ?? 'off';
+  const link = v.share?.token ? shareUrl(v.share.token) : '';
+  const guestsHere = peers.filter(p => p.role === 'guest' && p.versionId === v.id);
+
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(link); }
+    catch {
+      const el = document.querySelector<HTMLInputElement>('.share-link input');
+      el?.select(); document.execCommand('copy');
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <div className="help-overlay" onClick={onClose}>
+      <div className="help-box share-box" onClick={e => e.stopPropagation()}>
+        <div className="share-head">
+          <h3>Share “{v.name}”</h3>
+          <button className="share-close" onClick={onClose} aria-label="Close"><X size={18} /></button>
+        </div>
+        <p className="profile-hint">Guests open this one layout with a link. They can't see or change your other layouts.</p>
+
+        <div className="share-options">
+          {SHARE_OPTIONS.map(o => (
+            <button key={o.mode} className={'share-opt' + (mode === o.mode ? ' on' : '')} onClick={() => shareVersion(v.id, o.mode)}>
+              <span className="so-icon">{o.icon}</span>
+              <span className="so-text"><b>{o.title}</b><span>{o.text}</span></span>
+            </button>
+          ))}
+        </div>
+
+        {mode !== 'off' && link && (
+          <>
+            <div className="share-link">
+              <input readOnly value={link} onFocus={e => e.target.select()} />
+              <button onClick={copy}>{copied ? <><Check size={14} /> Copied</> : <><Copy size={14} /> Copy</>}</button>
+            </div>
+            <div className="share-foot">
+              <button className="share-reset" onClick={() => { if (confirm('Make a new link? The old link stops working immediately.')) shareVersion(v.id, mode, true); }}>
+                <RefreshCw size={13} /> New link
+              </button>
+              {guestsHere.length > 0 && <span className="share-guests">{guestsHere.length} guest{guestsHere.length > 1 ? 's' : ''} here now</span>}
+            </div>
+          </>
+        )}
+
+        {mode !== 'off' && !passwordProtected && (
+          <p className="share-warn"><AlertTriangle size={14} /> Your planner has no password, so anyone who can reach it gets full access anyway. Set <code>APP_PASSWORD</code> to keep guests limited to their link.</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RevokedOverlay({ message }: { message: string }) {
+  return (
+    <div className="help-overlay">
+      <div className="help-box">
+        <h3>Link no longer shared</h3>
+        <p className="profile-hint">{message} Ask the owner for a new link.</p>
+      </div>
     </div>
   );
 }
@@ -155,7 +248,8 @@ function Presence({ onEditProfile }: { onEditProfile: () => void }) {
           {initials(me.name || 'Guest')}
         </button>
         {here.map(p => (
-          <span key={p.id} className="avatar" style={{ background: p.color }} title={`${p.name} is editing this layout`}>
+          <span key={p.id} className={'avatar' + (p.role === 'guest' ? ' guest' : '')} style={{ background: p.color }}
+            title={p.role === 'guest' ? `${p.name} (guest)` : `${p.name} is editing this layout`}>
             {initials(p.name)}
           </span>
         ))}
@@ -164,10 +258,30 @@ function Presence({ onEditProfile }: { onEditProfile: () => void }) {
   );
 }
 
+function GuestLayoutPill() {
+  const versions = usePresence(s => s.versions);
+  const versionId = usePresence(s => s.versionId);
+  const readOnly = usePresence(s => s.readOnly);
+  const v = versions.find(x => x.id === versionId);
+  return (
+    <div className="version-current guest-pill" title="This layout was shared with you">
+      <Layers size={16} />
+      <span className="version-name">{v?.name ?? 'Loading…'}</span>
+      <span className={'guest-badge' + (readOnly ? '' : ' edit')}>{readOnly ? <><Eye size={12} /> View only</> : <><PenLine size={12} /> Can edit</>}</span>
+    </div>
+  );
+}
+
 export function TopBar() {
   const serverSeen = usePresence(s => s.serverSeen);
   const meName = usePresence(s => s.me.name);
+  const role = usePresence(s => s.role);
+  const revoked = usePresence(s => s.revoked);
+  const shareMode = usePresence(s => s.versions.find(v => v.id === s.versionId)?.share?.mode ?? 'off');
   const [profileOpen, setProfileOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+
+  if (revoked) return <RevokedOverlay message={revoked} />;
 
   if (!serverSeen) {
     return (
@@ -182,9 +296,15 @@ export function TopBar() {
   return (
     <>
       <div className="top-bar">
-        <VersionMenu />
+        {role === 'guest' ? <GuestLayoutPill /> : <VersionMenu />}
+        {role === 'member' && (
+          <button className={'share-btn' + (shareMode !== 'off' ? ' active' : '')} onClick={() => setShareOpen(true)} title="Share this layout with guests">
+            <Share2 size={16} /> <span>{shareMode === 'off' ? 'Share' : 'Shared'}</span>
+          </button>
+        )}
         <Presence onEditProfile={() => setProfileOpen(true)} />
       </div>
+      {shareOpen && <ShareDialog onClose={() => setShareOpen(false)} />}
       {(profileOpen || !meName) && <ProfileDialog onClose={meName ? () => setProfileOpen(false) : undefined} />}
     </>
   );

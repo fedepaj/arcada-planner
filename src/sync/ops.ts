@@ -98,18 +98,25 @@ export function diffFloors(prev: FloorState[], next: FloorState[]): Op[] {
 
 // ── Wire messages ─────────────────────────────────────────────
 
+export type ShareMode = 'off' | 'view' | 'edit';
+
 export interface VersionInfo {
   id: string;
   name: string;
   createdAt: string;
   updatedAt: string;
+  /** Guest link settings — only sent to household members */
+  share?: { mode: ShareMode; token: string | null };
 }
+
+export type Role = 'member' | 'guest';
 
 export interface PeerInfo {
   id: string;
   name: string;
   color: string;
   versionId: string | null;
+  role: Role;
 }
 
 export type ClientMsg =
@@ -120,10 +127,13 @@ export type ClientMsg =
   | { t: 'profile'; name: string; color: string }
   | { t: 'version-create'; name: string; fromId: string | null }
   | { t: 'version-rename'; id: string; name: string }
-  | { t: 'version-delete'; id: string };
+  | { t: 'version-delete'; id: string }
+  | { t: 'version-share'; id: string; mode: ShareMode; resetLink?: boolean };
 
 export type ServerMsg =
-  | { t: 'welcome'; clientId: string }
+  | { t: 'welcome'; clientId: string; role: Role; readOnly: boolean; passwordProtected: boolean }
+  | { t: 'access'; role: Role; readOnly: boolean }
+  | { t: 'revoked'; message: string }
   | { t: 'snapshot'; versionId: string; floors: FloorState[] }
   | { t: 'ops'; from: string; seq: number; ops: Op[] }
   | { t: 'versions'; list: VersionInfo[] }

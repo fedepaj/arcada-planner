@@ -15,7 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
-import { applyOps, KINDS, type ClientMsg, type Op, type ServerMsg, type VersionInfo, type PeerInfo } from '../src/sync/ops';
+import { applyOps, KINDS, type ClientMsg, type Op, type ServerMsg, type VersionInfo, type PeerInfo, type Role, type ShareMode } from '../src/sync/ops';
 import type { FloorState } from '../src/types';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -51,7 +51,10 @@ function newFloor(): FloorState {
 
 function versionList(): VersionInfo[] {
   return [...versions.values()]
-    .map(({ id, name, createdAt, updatedAt }) => ({ id, name, createdAt, updatedAt }))
+    .map(({ id, name, createdAt, updatedAt, share }) => ({
+      id, name, createdAt, updatedAt,
+      share: { mode: share?.mode ?? 'off', token: share?.mode && share.mode !== 'off' ? share.token : null },
+    }))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
@@ -154,16 +157,61 @@ function validOp(op: unknown): op is Op {
 const COOKIE = 'arcada_auth';
 const authToken = PASSWORD ? crypto.createHmac('sha256', PASSWORD).update('arcada-planner').digest('base64url') : '';
 
-function isAuthed(req: http.IncomingMessage): boolean {
-  if (!PASSWORD) return true;
-  const cookies = Object.fromEntries((req.headers.cookie ?? '').split(';').map(c => {
+const GUEST_COOKIE = 'arcada_guest';
+
+function readCookies(req: http.IncomingMessage): Record<string, string> {
+  return Object.fromEntries((req.headers.cookie ?? '').split(';').filter(c => c.includes('=')).map(c => {
     const i = c.indexOf('=');
-    return [c.slice(0, i).trim(), decodeURIComponent(c.slice(i + 1).trim())];
+    let v = c.slice(i + 1).trim();
+    try { v = decodeURIComponent(v); } catch { /* keep raw */ }
+    return [c.slice(0, i).trim(), v];
   }));
-  const got = Buffer.from(cookies[COOKIE] ?? '');
-  const want = Buffer.from(authToken);
-  return got.length === want.length && crypto.timingSafeEqual(got, want);
 }
+
+function safeEqual(a: string, b: string) {
+  const x = Buffer.from(a), y = Buffer.from(b);
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+/** Household member: knows the password (or no password is configured) */
+function isMember(req: http.IncomingMessage): boolean {
+  if (!PASSWORD) return true;
+  return safeEqual(readCookies(req)[COOKIE] ?? '', authToken);
+}
+
+/** The layout a guest link token currently opens (null if the link is off or unknown) */
+function versionForToken(token: string | undefined): Version | null {
+  if (!token) return null;
+  for (const v of versions.values()) {
+    if (v.share && v.share.mode !== 'off' && v.share.token && safeEqual(v.share.token, token)) return v;
+  }
+  return null;
+}
+
+type Access = { role: 'member' } | { role: 'guest'; token: string; version: Version };
+
+/**
+ * Who is this request? A browser that opened a guest link is treated as a guest
+ * (even on a machine that also knows the password) until it leaves guest view.
+ */
+function getAccess(req: http.IncomingMessage): Access | null {
+  const token = readCookies(req)[GUEST_COOKIE];
+  const gv = versionForToken(token);
+  if (gv && token) return { role: 'guest', token, version: gv };
+  if (token && !(PASSWORD && isMember(req))) return null; // guest link was switched off
+  return isMember(req) ? { role: 'member' } : null;
+}
+
+function isAuthed(req: http.IncomingMessage): boolean {
+  return getAccess(req) !== null;
+}
+
+const messagePage = (title: string, text: string) => `<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Arcada Planner</title>
+<style>body{font-family:system-ui,sans-serif;background:#f3f1ee;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}
+div{background:#fff;padding:32px;border-radius:16px;box-shadow:0 10px 40px rgba(0,0,0,.08);width:320px}
+h1{margin:0 0 10px;font-size:20px;color:#1a73e8}p{margin:0;color:#666;font-size:14px;line-height:1.5}</style></head>
+<body><div><h1>${title}</h1><p>${text}</p></div></body></html>`;
 
 const loginPage = (error: boolean) => `<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Arcada Planner</title>
@@ -214,6 +262,29 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok'); return; }
 
+  // Guest link: /s/<token> → remember the token in a cookie and open the shared layout
+  const share = url.pathname.match(/^\/s\/([A-Za-z0-9_-]{8,64})\/?$/);
+  if (share) {
+    const v = versionForToken(share[1]);
+    if (!v) {
+      res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' })
+        .end(messagePage('Link not available', 'This floor plan is no longer shared. Ask the owner for a new link.'));
+      return;
+    }
+    const secure = (req.headers['x-forwarded-proto'] ?? '') === 'https' ? '; Secure' : '';
+    res.writeHead(303, {
+      'Set-Cookie': `${GUEST_COOKIE}=${share[1]}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure}`,
+      Location: `../#v=${v.id}`,
+    }).end();
+    return;
+  }
+
+  // Leave guest view (e.g. the owner tried their own link)
+  if (url.pathname === '/leave-guest') {
+    res.writeHead(303, { 'Set-Cookie': `${GUEST_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`, Location: './' }).end();
+    return;
+  }
+
   if (PASSWORD && url.pathname === '/login' && req.method === 'POST') {
     let body = '';
     req.on('data', c => { body += c; if (body.length > 10000) req.destroy(); });
@@ -230,8 +301,15 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (!isAuthed(req)) {
+  const access = getAccess(req);
+  if (!access) {
     if (url.pathname.startsWith('/api/')) { res.writeHead(401).end(); return; }
+    if (readCookies(req)[GUEST_COOKIE]) {
+      res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' })
+        .end(messagePage('Link not available', 'This floor plan is no longer shared. Ask the owner for a new link.'
+          + (PASSWORD ? '<br><br><a href="leave-guest">Household member? Sign in</a>' : '')));
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(loginPage(false));
     return;
   }
@@ -241,12 +319,14 @@ const server = http.createServer(async (req, res) => {
   if (exp) {
     const v = versions.get(exp[1]);
     if (!v) { res.writeHead(404).end(); return; }
+    if (access.role === 'guest' && access.version.id !== v.id) { res.writeHead(403).end(); return; }
     const fileName = (v.name.replace(/[^\w\- ]+/g, '').trim() || 'layout') + '.arcada';
     res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="${fileName}"` });
     res.end(JSON.stringify({ version: '2.0.0', createdAt: v.createdAt, lastModified: v.updatedAt, floors: v.floors, nextId: 1 }));
     return;
   }
   if (url.pathname === '/api/versions') {
+    if (access.role !== 'member') { res.writeHead(403).end(); return; }
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(versionList()));
     return;
   }
@@ -264,6 +344,9 @@ interface Client {
   color: string;
   versionId: string | null;
   alive: boolean;
+  role: Role;
+  /** Guest link token this client came in with */
+  guestToken: string | null;
 }
 
 const clients = new Map<string, Client>();
@@ -275,16 +358,62 @@ function sendTo(c: Client, msg: ServerMsg) {
 function broadcastAll(msg: ServerMsg) {
   for (const c of clients.values()) sendTo(c, msg);
 }
+
+/** What this client may do right now (re-checked on every action, so changes apply instantly) */
+function guestVersion(c: Client): Version | null {
+  return c.role === 'guest' ? versionForToken(c.guestToken ?? undefined) : null;
+}
+function canEdit(c: Client): boolean {
+  if (c.role === 'member') return true;
+  const v = guestVersion(c);
+  return !!v && v.id === c.versionId && v.share?.mode === 'edit';
+}
+
+/** Members see every layout (with share settings); guests only see the one shared with them */
+function sendVersions(c: Client) {
+  if (c.role === 'member') { sendTo(c, { t: 'versions', list: versionList() }); return; }
+  const v = guestVersion(c);
+  sendTo(c, { t: 'versions', list: v ? [{ id: v.id, name: v.name, createdAt: v.createdAt, updatedAt: v.updatedAt }] : [] });
+}
+function sendVersionsAll() { for (const c of clients.values()) sendVersions(c); }
+
+/** Re-check every guest after sharing changed: update their rights or send them away */
+function recheckGuests() {
+  for (const c of clients.values()) {
+    if (c.role !== 'guest') continue;
+    const v = guestVersion(c);
+    if (!v) {
+      sendTo(c, { t: 'revoked', message: 'The owner stopped sharing this floor plan.' });
+      c.ws.close(4003, 'revoked');
+      continue;
+    }
+    sendTo(c, { t: 'access', role: 'guest', readOnly: !canEdit(c) });
+  }
+}
 function broadcastVersion(versionId: string, msg: ServerMsg, except?: string) {
   for (const c of clients.values()) if (c.versionId === versionId && c.id !== except) sendTo(c, msg);
 }
 function peers(): PeerInfo[] {
-  return [...clients.values()].map(({ id, name, color, versionId }) => ({ id, name, color, versionId }));
+  return [...clients.values()].map(({ id, name, color, versionId, role }) => ({ id, name, color, versionId, role }));
 }
-function sendPeers() { broadcastAll({ t: 'peers', peers: peers() }); }
+function sendPeers() {
+  const all = peers();
+  for (const c of clients.values()) {
+    // Guests only learn about people on the layout shared with them
+    sendTo(c, { t: 'peers', peers: c.role === 'member' ? all : all.filter(p => p.versionId === c.versionId) });
+  }
+}
 
 function join(c: Client, versionId: string | null) {
-  const v = (versionId && versions.get(versionId)) || versions.get(versionList()[0].id)!;
+  let v: Version;
+  if (c.role === 'guest') {
+    // Guests can only ever open the layout their link points to
+    const gv = guestVersion(c);
+    if (!gv) { sendTo(c, { t: 'revoked', message: 'This floor plan is no longer shared.' }); c.ws.close(4003, 'revoked'); return; }
+    v = gv;
+  } else {
+    v = (versionId && versions.get(versionId)) || versions.get(versionList()[0].id)!;
+  }
   if (c.versionId && c.versionId !== v.id) broadcastVersion(c.versionId, { t: 'cursor', from: c.id, x: null, y: null, floorId: null }, c.id);
   c.versionId = v.id;
   sendTo(c, { t: 'snapshot', versionId: v.id, floors: v.floors });
@@ -297,11 +426,19 @@ server.on('upgrade', (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req));
 });
 
-wss.on('connection', (ws: WebSocket) => {
-  const c: Client = { id: rid(8), ws, name: 'Guest', color: '#1c7ed6', versionId: null, alive: true };
+wss.on('connection', (ws: WebSocket, req: http.IncomingMessage) => {
+  const access = getAccess(req);
+  if (!access) { ws.close(4001, 'unauthorized'); return; }
+  const c: Client = {
+    id: rid(8), ws, name: 'Guest', color: '#1c7ed6', versionId: null, alive: true,
+    role: access.role, guestToken: access.role === 'guest' ? access.token : null,
+  };
   clients.set(c.id, c);
-  sendTo(c, { t: 'welcome', clientId: c.id });
-  sendTo(c, { t: 'versions', list: versionList() });
+  sendTo(c, {
+    t: 'welcome', clientId: c.id, role: c.role, passwordProtected: !!PASSWORD,
+    readOnly: access.role === 'guest' && access.version.share?.mode !== 'edit',
+  });
+  sendVersions(c);
 
   ws.on('pong', () => { c.alive = true; });
 
@@ -328,6 +465,12 @@ wss.on('connection', (ws: WebSocket) => {
       case 'ops': {
         const v = c.versionId ? versions.get(c.versionId) : undefined;
         if (!v || !Array.isArray(msg.ops)) break;
+        if (!canEdit(c)) {
+          // View-only guest: ignore the change and tell them to reload the real state
+          sendTo(c, { t: 'access', role: c.role, readOnly: true });
+          sendTo(c, { t: 'snapshot', versionId: v.id, floors: v.floors });
+          break;
+        }
         const ops = msg.ops.filter(validOp);
         v.floors = applyOps(v.floors, ops);
         v.updatedAt = new Date().toISOString();
@@ -346,10 +489,29 @@ wss.on('connection', (ws: WebSocket) => {
         if (c.versionId) broadcastVersion(c.versionId, { t: 'cursor', from: c.id, x: msg.x, y: msg.y, floorId: msg.floorId }, c.id);
         break;
 
+      case 'version-create':
+      case 'version-rename':
+      case 'version-delete':
+      case 'version-share':
+        if (c.role !== 'member') { sendTo(c, { t: 'error', message: 'Guests cannot manage layouts.' }); break; }
+        handleVersionMsg(c, msg);
+        break;
+    }
+  });
+
+  ws.on('close', () => {
+    clients.delete(c.id);
+    if (c.versionId) broadcastVersion(c.versionId, { t: 'cursor', from: c.id, x: null, y: null, floorId: null });
+    sendPeers();
+  });
+});
+
+function handleVersionMsg(c: Client, msg: ClientMsg) {
+    switch (msg.t) {
       case 'version-create': {
         const v = createVersion(msg.name, typeof msg.fromId === 'string' ? msg.fromId : null);
         log(`${c.name} created layout "${v.name}"`);
-        broadcastAll({ t: 'versions', list: versionList() });
+        sendVersionsAll();
         join(c, v.id);
         break;
       }
@@ -361,7 +523,7 @@ wss.on('connection', (ws: WebSocket) => {
         v.name = name;
         v.updatedAt = new Date().toISOString();
         scheduleSave(v.id, 0);
-        broadcastAll({ t: 'versions', list: versionList() });
+        sendVersionsAll();
         break;
       }
 
@@ -374,19 +536,31 @@ wss.on('connection', (ws: WebSocket) => {
         versions.delete(msg.id);
         deleteVersionFile(msg.id).catch(e => log('delete failed', e));
         log(`${c.name} deleted layout "${name}"`);
-        broadcastAll({ t: 'versions', list: versionList() });
-        for (const other of clients.values()) if (other.versionId === msg.id) join(other, null);
+        sendVersionsAll();
+        recheckGuests(); // guests of the deleted layout are sent away
+        for (const other of clients.values()) if (other.versionId === msg.id && other.role === 'member') join(other, null);
+        break;
+      }
+
+      case 'version-share': {
+        const v = versions.get(msg.id);
+        const modes: ShareMode[] = ['off', 'view', 'edit'];
+        if (!v || !modes.includes(msg.mode)) break;
+        const prev = v.share;
+        if (msg.mode === 'off') {
+          v.share = { mode: 'off', token: null };
+        } else {
+          const token = !prev?.token || msg.resetLink ? rid(22) : prev.token;
+          v.share = { mode: msg.mode, token };
+        }
+        log(`${c.name} set guest access for "${v.name}" to ${msg.mode}${msg.resetLink ? ' (new link)' : ''}`);
+        scheduleSave(v.id, 0);
+        sendVersionsAll();
+        recheckGuests();
         break;
       }
     }
-  });
-
-  ws.on('close', () => {
-    clients.delete(c.id);
-    if (c.versionId) broadcastVersion(c.versionId, { t: 'cursor', from: c.id, x: null, y: null, floorId: null });
-    sendPeers();
-  });
-});
+}
 
 // Drop dead connections (e.g. a phone that went to sleep)
 setInterval(() => {

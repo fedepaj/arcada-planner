@@ -117,6 +117,7 @@ export function EditorStage() {
   const wallStartId   = useStore(s => s.wallStartId);
   const selectedId    = useStore(s => s.selectedId);
   const floor         = useStore(s => s.floors[s.fi]);
+  const readOnly      = useStore(s => s.readOnly);
   const rooms         = useMemo(() => detectRooms(floor), [floor]);
   const peers         = usePresence(s => s.peers);
   const versionId     = usePresence(s => s.versionId);
@@ -472,6 +473,15 @@ export function EditorStage() {
       return;
     }
     if (e.evt.button !== 0) return;
+    if (readOnly) {
+      // View-only: left button pans too
+      isPanning.current = true;
+      panStart.current = { x: e.evt.clientX, y: e.evt.clientY };
+      posAtPan.current = { ...pos };
+      const container = stageRef.current?.container();
+      if (container) container.style.cursor = 'grabbing';
+      return;
+    }
     const pt = getWorld();
     if (!pt) return;
     handlePointerDown(pt);
@@ -532,7 +542,7 @@ export function EditorStage() {
   }
 
   function onMouseUp(e: KonvaEventObject<MouseEvent>) {
-    if (e.evt.button === 2) {
+    if (e.evt.button === 2 || (readOnly && isPanning.current)) {
       isPanning.current = false;
       const container = stageRef.current?.container();
       if (container) container.style.cursor = 'default';
@@ -556,6 +566,15 @@ export function EditorStage() {
         midY: (t0.clientY + t1.clientY) / 2,
         scale0: scale, posX0: pos.x, posY0: pos.y,
       };
+      return;
+    }
+
+    // View-only: one finger pans
+    if (readOnly) {
+      const t = touches[0];
+      isPanning.current = true;
+      panStart.current = { x: t.clientX, y: t.clientY };
+      posAtPan.current = { ...pos };
       return;
     }
 
@@ -589,6 +608,15 @@ export function EditorStage() {
       return;
     }
 
+    if (readOnly && isPanning.current && touches.length === 1) {
+      updateStage(
+        posAtPan.current.x + touches[0].clientX - panStart.current.x,
+        posAtPan.current.y + touches[0].clientY - panStart.current.y,
+        scale
+      );
+      return;
+    }
+
     // Single touch drag (furniture, nodes, resize, rotate, wall-draw)
     if (dragRef.current) {
       const pt = getWorld();
@@ -601,6 +629,8 @@ export function EditorStage() {
 
   function onTouchEnd(e: KonvaEventObject<TouchEvent>) {
     e.evt.preventDefault();
+
+    if (isPanning.current && e.evt.touches.length === 0) { isPanning.current = false; pinchRef.current = null; return; }
 
     // If pinching and fingers lifted, clear pinch state
     if (pinchRef.current) {

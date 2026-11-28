@@ -70,8 +70,10 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', fn);
   }, []);
 
+  const readOnly = useStore(s => s.readOnly);
+
   return (
-    <div className="app">
+    <div className={'app' + (readOnly ? ' read-only' : '')}>
       <EditorStage />
       <Toolbar />
       <FurniturePanel />
