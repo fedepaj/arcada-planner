@@ -23,6 +23,10 @@ export interface FurnitureItem {
 }
 
 export interface FloorState {
+  /** Stable floor id — used to sync floors between collaborators */
+  id: string;
+  /** Sort key: floors are always ordered by (order, id) so every collaborator sees the same order */
+  order?: number;
   nodes: WallNode[];
   walls: Wall[];
   furniture: FurnitureItem[];

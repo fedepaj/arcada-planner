@@ -4,6 +4,9 @@ import { EditorStage } from './ui/EditorStage';
 import { Toolbar } from './ui/Toolbar';
 import { FurniturePanel } from './ui/FurniturePanel';
 import { PrintView } from './ui/PrintView';
+import { TopBar } from './ui/TopBar';
+import { AreaBadge } from './ui/AreaBadge';
+import { startSync, usePresence } from './sync/client';
 import { useStore } from './store';
 import { METER } from './constants';
 import './App.css';
@@ -58,8 +61,11 @@ function SelectionPanel() {
 }
 
 export default function App() {
+  useEffect(() => { startSync(); }, []);
+
   useEffect(() => {
-    const fn = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    // With the server every change is saved automatically — only warn in local mode
+    const fn = (e: BeforeUnloadEvent) => { if (!usePresence.getState().serverSeen) e.preventDefault(); };
     window.addEventListener('beforeunload', fn);
     return () => window.removeEventListener('beforeunload', fn);
   }, []);
@@ -70,6 +76,8 @@ export default function App() {
       <Toolbar />
       <FurniturePanel />
       <SelectionPanel />
+      <TopBar />
+      <AreaBadge />
       <PrintView />
     </div>
   );

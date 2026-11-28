@@ -1,6 +1,14 @@
 # Arcada Planner v2
 
-A free, browser-based 2D floor plan editor. Draw walls, furnish rooms from a catalog of 80+ items, manage multiple floors, and print your plans — all from the browser, no install needed.
+A free, browser-based 2D floor plan editor you can **host in your homelab and design together**. Draw walls, furnish rooms from a catalog of 80+ items, manage multiple floors, and print your plans.
+
+**Cooperative edition adds:**
+
+- 👥 **Live co-editing** — everyone who opens the planner sees each other's changes and cursors instantly
+- 📐 **Room areas** — close a loop of walls and the room's net floor area (m²) appears inside it
+- 🏠 **Whole-house total** — total m² of all rooms on all floors, top-right corner
+- 🗂️ **Layout versions** — duplicate the plan, try alternatives ("Open kitchen", "Bigger bedroom"…) and switch between them
+- 🐳 **Homelab ready** — one Docker container, data in a folder, optional shared password, daily backups
 
 > **Credit:** This project is heavily inspired by (and shares its name with) the original [Arcada](https://github.com/mehanix/arcada) floor planner. We rewrote the entire codebase from scratch with a different tech stack and added new features.
 
@@ -80,6 +88,62 @@ Use the arrows in the toolbar to add and navigate floors. Each floor is independ
 
 ---
 
+## Self-hosting (homelab)
+
+### Docker Compose (recommended)
+
+```bash
+git clone https://github.com/Anbut/arcada-planner-cooperative.git
+cd arcada-planner-cooperative
+docker compose up -d --build
+```
+
+Open `http://<your-server-ip>:8080` on every device (laptop, tablet, phone). Everyone on that address edits the same plans live.
+
+Settings live in `docker-compose.yml`:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `APP_PASSWORD` | *(empty)* | Shared password for the household. Empty = no login screen |
+| `BACKUP_KEEP` | `14` | Daily backups kept per layout |
+| `PORT` | `8080` | Port inside the container |
+| `DATA_DIR` | `/data` | Where layouts are stored |
+
+**Your data** is in `./data` next to the compose file:
+
+- `data/versions/*.json` — one file per layout version (saved automatically ~1 s after each change)
+- `data/backups/` — one snapshot per layout per day; deleted layouts' backups are kept so you can recover them
+
+To back up, copy the `data` folder. You can also download any layout as an `.arcada` file from the layout menu.
+
+### Behind a reverse proxy
+
+Works behind Nginx Proxy Manager, Traefik, Caddy, etc. Serve it from the root of a (sub)domain, e.g. `plans.home.lan`, and make sure **WebSockets are enabled** (the `/ws` path). With Caddy:
+
+```
+plans.home.lan {
+    reverse_proxy 192.168.1.10:8080
+}
+```
+
+Don't expose it to the internet without `APP_PASSWORD` (or your proxy's own authentication).
+
+### Without Docker
+
+```bash
+npm ci
+npm run build
+DATA_DIR=./data APP_PASSWORD=changeme npm start
+```
+
+Requires Node.js 18+.
+
+### Local mode
+
+If the app is served without the server (e.g. GitHub Pages), it still works as a single-user editor: the top bar shows **Local mode**, and Save/Load use files as before.
+
+---
+
 ## Gallery
 
 <!-- TODO: add your screenshots and GIFs here -->
@@ -96,7 +160,14 @@ Use the arrows in the toolbar to add and navigate floors. Each floor is independ
 ## For developers
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the code works under the hood
-- [DEPLOY.md](DEPLOY.md) — how to build and deploy to GitHub Pages
+- [DEPLOY.md](DEPLOY.md) — how to build and deploy to GitHub Pages (single-user, local mode)
+
+Development with live collaboration:
+
+```bash
+npm run dev:server   # collaboration server on :8080 (data in ./data)
+npm run dev          # Vite on :5173, proxies /ws and /api to the server
+```
 
 ---
 

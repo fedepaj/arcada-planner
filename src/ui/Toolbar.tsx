@@ -117,7 +117,10 @@ export function Toolbar() {
             <ul>
               <li><b>Select tool:</b> Click furniture to select, drag to move, drag handles to resize/rotate. Drag wall nodes to reshape.</li>
               <li><b>Draw wall:</b> Wall tool → click to place nodes → click a node again to end</li>
-              <li><b>Split wall:</b> Wall tool → click on an existing wall</li>
+              <li><b>Split wall:</b> Wall tool → click on an existing wall (or finish a new wall on top of one)</li>
+              <li><b>Rooms:</b> Close a loop of walls and the room's floor area (m²) appears inside it. The whole-house total is in the top-right corner.</li>
+              <li><b>Layouts:</b> Use the layout menu (top left) to duplicate the plan, try alternatives and switch between them.</li>
+              <li><b>Together:</b> Everyone who opens the same address sees changes and cursors live. Click your avatar to change name/colour.</li>
               <li><b>Toggle exterior:</b> Right-click on wall</li>
               <li><b>Pan:</b> Right-click drag</li>
               <li><b>Zoom:</b> Scroll wheel</li>

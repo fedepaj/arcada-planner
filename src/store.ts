@@ -2,8 +2,24 @@ import { create } from 'zustand';
 import { Tool, METER } from './constants';
 import type { WallNode, Wall, FurnitureItem, FloorState, CatalogItem } from './types';
 
-function emptyFloor(): FloorState {
-  return { nodes: [], walls: [], furniture: [] };
+export function newFloorId(): string {
+  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+}
+
+export function emptyFloor(): FloorState {
+  return { id: newFloorId(), order: Date.now(), nodes: [], walls: [], furniture: [] };
+}
+
+/** Make sure every floor has an id (older .arcada files have none) */
+export function normalizeFloors(floors: Partial<FloorState>[] | undefined): FloorState[] {
+  const out = (floors ?? []).map((f, i) => ({
+    id: f.id ?? newFloorId(),
+    order: f.order ?? i,
+    nodes: f.nodes ?? [],
+    walls: f.walls ?? [],
+    furniture: f.furniture ?? [],
+  }));
+  return out.length > 0 ? out : [emptyFloor()];
 }
 
 function cloneFloor(f: FloorState): FloorState {
@@ -58,6 +74,11 @@ interface Store {
 
   save(): string;
   load(json: string): void;
+
+  /** Replace the whole document (used when joining a shared layout) */
+  replaceFloors(floors: FloorState[]): void;
+  /** Apply a change made by a collaborator (does not touch undo history) */
+  setFloorsRemote(floors: FloorState[]): void;
 }
 
 export const useStore = create<Store>((set, get) => {
@@ -71,9 +92,11 @@ export const useStore = create<Store>((set, get) => {
       redoStack: [],
     });
   }
+  // Ids must never clash between collaborators editing at the same time,
+  // so they are random (well inside Number.MAX_SAFE_INTEGER).
   function newId() {
-    const id = get().nextId;
-    set(s => ({ nextId: s.nextId + 1 }));
+    let id = 0;
+    while (id === 0) id = Math.floor(Math.random() * 2 ** 47);
     return id;
   }
 
@@ -274,7 +297,7 @@ export const useStore = create<Store>((set, get) => {
     load(json) {
       const data = JSON.parse(json);
       set({
-        floors: data.floors,
+        floors: normalizeFloors(data.floors),
         nextId: data.nextId,
         fi: 0,
         selectedId: null,
@@ -282,6 +305,34 @@ export const useStore = create<Store>((set, get) => {
         undoStack: [],
         redoStack: [],
         fileCreatedAt: data.createdAt ?? null,
+      });
+    },
+
+    replaceFloors(floors) {
+      set({
+        floors: normalizeFloors(floors),
+        fi: Math.min(get().fi, Math.max(0, floors.length - 1)),
+        selectedId: null,
+        wallStartId: null,
+        undoStack: [],
+        redoStack: [],
+      });
+    },
+
+    setFloorsRemote(floors) {
+      const { fi, selectedId, wallStartId } = get();
+      // Stay on the same floor (by id) even if floors were added/removed
+      const curId = get().floors[fi]?.id;
+      const byId = floors.findIndex(f => f.id === curId);
+      const nfi = byId >= 0 ? byId : Math.max(0, Math.min(fi, floors.length - 1));
+      const f = floors[nfi];
+      set({
+        floors,
+        fi: nfi,
+        selectedId: selectedId !== null && f.furniture.some(x => x.id === selectedId) ? selectedId : null,
+        wallStartId: wallStartId !== null && f.nodes.some(n => n.id === wallStartId) ? wallStartId : null,
+        // Our floor disappeared: its history no longer applies
+        ...(byId < 0 ? { undoStack: [], redoStack: [] } : {}),
       });
     },
   };

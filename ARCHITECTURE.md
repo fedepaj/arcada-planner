@@ -236,6 +236,47 @@ Files use `.arcada` extension (JSON content):
 
 ---
 
+## Room detection & areas (`src/rooms.ts`)
+
+Walls form a planar graph (nodes = wall nodes, edges = walls). Every **bounded face** of that graph is a room:
+
+1. Neighbours of each node are sorted by angle.
+2. Faces are traced by walking half-edges, always turning to the next edge in angular order.
+3. Dead-end walls inside a room ("spikes") are removed from the face outline.
+4. Faces with positive signed area are rooms; the negative one per wall group is the outside.
+5. The outline is inset by half of each wall's thickness, so the area is the **net floor area inside the walls**.
+
+Walls only connect at nodes. That's why finishing a new wall on top of an existing wall splits that wall.
+
+`AreaBadge.tsx` sums all rooms on all floors; `EditorStage.tsx` fills rooms and draws an area label at a point well inside each room.
+
+---
+
+## Live collaboration (`src/sync/`, `server/`)
+
+```
+Browser ──ops──▶ server (authoritative, saves to disk) ──ops──▶ every browser on the same layout
+```
+
+- **Ops** (`src/sync/ops.ts`, shared by client and server): `floor-add`, `floor-del`, `put` (create/replace a node, wall or furniture item), `del`.
+- The client subscribes to the Zustand store and diffs `floors` after every change (`diffFloors`). Ops are coalesced per item and sent every 40 ms, so dragging furniture streams smoothly to others.
+- The server applies ops in arrival order and broadcasts them to **everyone, including the sender**. For the sender, the echo is an acknowledgement.
+- While a client has an unacknowledged change to an item, it ignores incoming changes to that same item. Its own change will be applied after them on the server, so all clients converge to the same state.
+- IDs are random 47-bit integers and floors have random string ids, so two people never create clashing ids.
+- On reconnect the server sends a snapshot; unacknowledged local ops are replayed on top of it.
+- Undo/redo stays local (per person) and syncs like any other change.
+- Cursors and the people list are presence messages only; they aren't stored.
+
+### Versions
+
+Each layout version is one file: `DATA_DIR/versions/<id>.json` (`{ id, name, createdAt, updatedAt, floors }`). Writes are debounced (1 s) and atomic (write temp file + rename). One backup per version per day goes to `DATA_DIR/backups/`. Clients join a version over the WebSocket; the current version is kept in the URL (`#v=<id>`), so a link opens the same layout for someone else.
+
+### Server (`server/index.ts`)
+
+Plain Node `http` + [`ws`](https://github.com/websockets/ws), bundled with esbuild into `dist-server/index.mjs`. It serves `dist/`, the WebSocket at `/ws`, `/api/versions`, `/api/versions/<id>/export` and `/healthz`. With `APP_PASSWORD` set, a login page sets an HttpOnly cookie (HMAC of the password) that's checked on every request and WebSocket upgrade.
+
+---
+
 ## Key dependencies
 
 | Package | Why |
@@ -244,6 +285,7 @@ Files use `.arcada` extension (JSON content):
 | `zustand` | Minimal state management with no boilerplate, supports `get()` for imperative access inside actions |
 | `lucide-react` | Clean icon set for toolbar |
 | `vite` | Fast HMR, simple config, good production builds |
+| `ws` | WebSocket server for live collaboration (the only runtime dependency of the server) |
 
 ---
 
