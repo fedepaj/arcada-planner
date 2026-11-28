@@ -1,5 +1,7 @@
 # Deploy to GitHub Pages
 
+> For the self-hosted, collaborative setup (Docker), see **Self-hosting** in the [README](README.md). GitHub Pages runs the planner in single-user *local mode*.
+
 Step-by-step guide to build and serve Arcada Planner on GitHub Pages.
 
 ---
@@ -11,17 +13,7 @@ Step-by-step guide to build and serve Arcada Planner on GitHub Pages.
 
 ## 1. Set the base path
 
-Edit `vite.config.ts` and add the `base` field matching your repo name:
-
-```ts
-import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
-
-export default defineConfig({
-  plugins: [react()],
-  base: '/arcada-planner/',  // ← replace with your repo name
-});
-```
+The base path comes from the `VITE_BASE` environment variable. The `deploy` script in `package.json` sets it to `/arcada-planner/`. Change that to your repo name.
 
 ## 2. Install the deploy helper
 
@@ -39,7 +31,7 @@ In `package.json`, add the `deploy` script:
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "deploy": "npm run build && gh-pages -d dist"
+    "deploy": "VITE_BASE=/arcada-planner/ vite build && gh-pages -d dist"
   }
 }
 ```
@@ -66,7 +58,7 @@ Your app will be live at `https://YOUR_USERNAME.github.io/arcada-planner/` withi
 
 ## Troubleshooting
 
-- **Blank page after deploy:** Make sure `base` in `vite.config.ts` matches your repo name exactly (e.g., `/arcada-planner/`).
+- **Blank page after deploy:** Make sure `VITE_BASE` in the `deploy` script matches your repo name exactly (e.g., `/arcada-planner/`).
 - **Assets not loading:** Verify that SVG paths in `catalog.json` don't use absolute paths — they should be relative (e.g., `sofa`, not `/assets/2d/sofa`).
 - **404 on refresh:** GitHub Pages doesn't support client-side routing out of the box. This app is a single-page app without a router, so this shouldn't be an issue.
 

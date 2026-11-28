@@ -4,6 +4,7 @@ import { WALL_THICKNESS, INTERIOR_WALL_THICKNESS, METER } from '../constants';
 import { dist, angleDeg } from '../helpers';
 import type { FloorState } from '../types';
 import { useEffect, useState } from 'react';
+import { detectRooms, formatArea } from '../rooms';
 
 const PAGE_W = 794;  // A4 at 96dpi
 const PAGE_H = 1123;
@@ -58,9 +59,11 @@ function floorBounds(floor: FloorState): { minX: number; minY: number; maxX: num
   return { minX, minY, maxX, maxY };
 }
 
-function PrintFloor({ floor, index }: { floor: FloorState; index: number }) {
+function PrintFloor({ floor, index, houseTotal }: { floor: FloorState; index: number; houseTotal: number }) {
   const ready = useFloorImages(floor);
   const bounds = floorBounds(floor);
+  const rooms = detectRooms(floor);
+  const floorArea = rooms.reduce((a, r) => a + r.area, 0);
 
   if (!bounds) {
     return (
@@ -82,10 +85,16 @@ function PrintFloor({ floor, index }: { floor: FloorState; index: number }) {
   return (
     <div className="print-page">
       <h2 style={{ textAlign: 'center', fontSize: 16, fontWeight: 600, padding: '12px 0 4px', margin: 0 }}>
-        Floor {index}
+        Floor {index}{rooms.length > 0 && ` — ${formatArea(floorArea)}`}
+        {index === 0 && houseTotal > 0 && <span style={{ fontWeight: 400, color: '#666' }}> · whole house {formatArea(houseTotal)}</span>}
       </h2>
       <Stage width={PAGE_W} height={PAGE_H - 40} x={offsetX} y={offsetY - 40} scaleX={scaleVal} scaleY={scaleVal}>
         <Layer listening={false}>
+          {/* Rooms */}
+          {rooms.map(r => (
+            <Line key={'r' + r.key} points={r.inner.flatMap(p => [p.x, p.y])} closed fill="#f4f1ec" strokeEnabled={false} />
+          ))}
+
           {/* Walls */}
           {floor.walls.map(w => {
             const na = floor.nodes.find(n => n.id === w.a);
@@ -100,7 +109,9 @@ function PrintFloor({ floor, index }: { floor: FloorState; index: number }) {
               <Group key={w.id} x={na.x} y={na.y} rotation={angle}>
                 <Rect x={0} y={-thick / 2} width={length} height={thick} fill={fill} stroke="#1a1a1a" strokeWidth={1} />
                 {length > 30 && (
-                  <Text text={meters + ' m'} fontSize={11} fill="#555" x={length / 2} y={thick / 2 + 4} offsetX={meters.length * 3} />
+                  <Text text={meters + ' m'} fontSize={11} fill="#555" width={80} align="center"
+                    x={length / 2} y={thick / 2 + 10} offsetX={40} offsetY={6}
+                    rotation={Math.abs(angle) > 90 ? 180 : 0} />
                 )}
               </Group>
             );
@@ -120,6 +131,12 @@ function PrintFloor({ floor, index }: { floor: FloorState; index: number }) {
               </Group>
             );
           })}
+
+          {/* Room areas */}
+          {rooms.map(r => (
+            <Text key={'a' + r.key} text={formatArea(r.area)} x={r.label.x - 100 / scaleVal} y={r.label.y - 7 / scaleVal}
+              width={200 / scaleVal} align="center" fontSize={13 / scaleVal} fontStyle="bold" fill="#5b4b3d" />
+          ))}
         </Layer>
       </Stage>
     </div>
@@ -128,11 +145,12 @@ function PrintFloor({ floor, index }: { floor: FloorState; index: number }) {
 
 export function PrintView() {
   const floors = useStore(s => s.floors);
+  const houseTotal = floors.reduce((s, f) => s + detectRooms(f).reduce((a, r) => a + r.area, 0), 0);
 
   return (
     <div className="print-view">
       {floors.map((floor, i) => (
-        <PrintFloor key={i} floor={floor} index={i} />
+        <PrintFloor key={floor.id} floor={floor} index={i} houseTotal={houseTotal} />
       ))}
     </div>
   );

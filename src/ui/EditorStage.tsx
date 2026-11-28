@@ -6,6 +6,15 @@ import { useStore } from '../store';
 import { Tool, WALL_THICKNESS, INTERIOR_WALL_THICKNESS, WORLD, METER } from '../constants';
 import { dist, angleDeg, localToWorld, worldToLocal } from '../helpers';
 import type { WallNode, Wall, FurnitureItem } from '../types';
+import { detectRooms, formatArea } from '../rooms';
+import { usePresence, sendCursor } from '../sync/client';
+
+const ROOM_FILLS = ['#fdf3e7', '#eef6ee', '#eef3fb', '#fbeff3', '#f4f0fb', '#fdf8e4', '#eaf6f6'];
+function roomFill(key: string) {
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  return ROOM_FILLS[h % ROOM_FILLS.length];
+}
 
 const TOOLBAR_W = 80;
 const PANEL_W = 260;
@@ -108,6 +117,9 @@ export function EditorStage() {
   const wallStartId   = useStore(s => s.wallStartId);
   const selectedId    = useStore(s => s.selectedId);
   const floor         = useStore(s => s.floors[s.fi]);
+  const rooms         = useMemo(() => detectRooms(floor), [floor]);
+  const peers         = usePresence(s => s.peers);
+  const versionId     = usePresence(s => s.versionId);
 
   function updateStage(x: number, y: number, s: number) {
     setPos({ x, y });
@@ -401,8 +413,19 @@ export function EditorStage() {
       } else {
         const p = doSnap(pt.x, pt.y, snapSize);
         const existing = hitNode(p.x, p.y, NODE_HIT_RADIUS_WALL);
+        const onWall = existing ? null : hitWall(pt.x, pt.y);
+        const startNode = floor.nodes.find(n => n.id === d.startNodeId);
         if (existing && existing.id !== d.startNodeId) {
           endId = existing.id;
+        } else if (onWall && onWall.a !== d.startNodeId && onWall.b !== d.startNodeId) {
+          // Released on top of a wall → split it so the new wall joins it (closes rooms)
+          // Keep straight walls straight: project along the drawing direction when nearly axis-aligned
+          let tx = pt.x, ty = pt.y;
+          if (startNode) {
+            if (Math.abs(pt.x - startNode.x) < WALL_DRAG_THRESHOLD * 2) tx = startNode.x;
+            if (Math.abs(pt.y - startNode.y) < WALL_DRAG_THRESHOLD * 2) ty = startNode.y;
+          }
+          endId = store.splitWall(onWall.id, tx, ty) ?? store.addNode(p.x, p.y);
         } else {
           endId = store.addNode(p.x, p.y);
         }
@@ -455,6 +478,8 @@ export function EditorStage() {
   }
 
   function onMouseMove(e: KonvaEventObject<MouseEvent>) {
+    const cp = getWorld();
+    if (cp) sendCursor(cp.x, cp.y);
     if (isPanning.current) {
       updateStage(
         posAtPan.current.x + e.evt.clientX - panStart.current.x,
@@ -568,6 +593,7 @@ export function EditorStage() {
     if (dragRef.current) {
       const pt = getWorld();
       if (!pt) return;
+      sendCursor(pt.x, pt.y);
       handlePointerDrag(pt);
       return;
     }
@@ -596,6 +622,7 @@ export function EditorStage() {
       x={pos.x} y={pos.y} scaleX={scale} scaleY={scale}
       onWheel={onWheel} onMouseDown={onMouseDown} onMouseMove={onMouseMove} onMouseUp={onMouseUp}
       onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}
+      onMouseLeave={() => sendCursor(null, null)}
       onContextMenu={(e: KonvaEventObject<MouseEvent>) => e.evt.preventDefault()}
       style={{ position: 'fixed', top: 0, left: 0, zIndex: 0, touchAction: 'none' }}
     >
@@ -608,6 +635,11 @@ export function EditorStage() {
 
       {/* All shapes */}
       <Layer listening={false}>
+        {/* Rooms (closed loops of walls) — soft fill under everything */}
+        {rooms.map(r => (
+          <Line key={'room' + r.key} points={r.inner.flatMap(p => [p.x, p.y])} closed fill={roomFill(r.key)} strokeEnabled={false} />
+        ))}
+
         {/* Walls */}
         {floor.walls.map(w => {
           const na = floor.nodes.find(n => n.id === w.a);
@@ -622,7 +654,10 @@ export function EditorStage() {
             <Group key={w.id} x={na.x} y={na.y} rotation={angle}>
               <Rect x={0} y={-thick / 2} width={length} height={thick} fill={fill} stroke="#1a1a1a" strokeWidth={1} />
               {labelsVisible && length > 30 && (
-                <Text text={meters + ' m'} fontSize={11} fill="#555" x={length / 2} y={thick / 2 + 4} offsetX={meters.length * 3} />
+                // Flip labels on walls drawn right-to-left so they are never upside down
+                <Text text={meters + ' m'} fontSize={11} fill="#555" width={80} align="center"
+                  x={length / 2} y={thick / 2 + 10} offsetX={40} offsetY={6}
+                  rotation={Math.abs(angle) > 90 ? 180 : 0} />
               )}
             </Group>
           );
@@ -650,10 +685,50 @@ export function EditorStage() {
           <FurnitureVisual key={item.id} item={item} onImageLoaded={onImageLoaded} />
         ))}
 
+        {/* Room area labels — drawn above furniture so they stay readable */}
+        {labelsVisible && rooms.map(r => <RoomLabel key={'lbl' + r.key} x={r.label.x} y={r.label.y} area={r.area} scale={scale} />)}
+
         {/* Selection handles */}
         {selectedItem && <SelectionHandles item={selectedItem} scale={scale} />}
+
+        {/* Collaborators' cursors */}
+        {peers.filter(p => p.versionId === versionId && p.cursor && p.cursor.floorId === floor.id).map(p => (
+          <PeerCursor key={p.id} x={p.cursor!.x} y={p.cursor!.y} name={p.name} color={p.color} scale={scale} />
+        ))}
       </Layer>
     </Stage>
+  );
+}
+
+// ── Room area label (constant on-screen size) ─────────────────
+function RoomLabel({ x, y, area, scale }: { x: number; y: number; area: number; scale: number }) {
+  const text = formatArea(area);
+  const fs = 13 / scale;
+  const w = (text.length * 7.6 + 16) / scale;
+  const h = 22 / scale;
+  return (
+    <Group x={x} y={y}>
+      <Rect x={-w / 2} y={-h / 2} width={w} height={h} cornerRadius={h / 2}
+        fill="rgba(255,255,255,0.92)" stroke="#d9cfc4" strokeWidth={1 / scale}
+        shadowColor="#000" shadowOpacity={0.08} shadowBlur={4 / scale} shadowOffsetY={1 / scale} />
+      <Text text={text} x={-w / 2} y={-fs / 2 + 0.5 / scale} width={w} align="center"
+        fontSize={fs} fontStyle="bold" fill="#5b4b3d" />
+    </Group>
+  );
+}
+
+// ── Another person's cursor ───────────────────────────────────
+function PeerCursor({ x, y, name, color, scale }: { x: number; y: number; name: string; color: string; scale: number }) {
+  const k = 1 / scale;
+  const fs = 12 * k;
+  const w = (name.length * 7 + 14) * k;
+  return (
+    <Group x={x} y={y}>
+      <Line points={[0, 0, 0, 16 * k, 4.5 * k, 12 * k, 8 * k, 19 * k, 10.5 * k, 18 * k, 7 * k, 11 * k, 12 * k, 11 * k]}
+        closed fill={color} stroke="#fff" strokeWidth={1.2 * k} />
+      <Rect x={12 * k} y={16 * k} width={w} height={19 * k} cornerRadius={9.5 * k} fill={color} />
+      <Text text={name} x={12 * k} y={16 * k + 3.5 * k} width={w} align="center" fontSize={fs} fill="#fff" fontStyle="bold" />
+    </Group>
   );
 }
 

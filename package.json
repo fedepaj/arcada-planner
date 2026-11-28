@@ -1,27 +1,34 @@
 {
-  "name": "arcada-v2",
+  "name": "arcada-planner-cooperative",
   "version": "2.0.0",
   "private": true,
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "dev:server": "npm run build:server && node dist-server/index.mjs",
+    "build": "tsc && tsc -p tsconfig.server.json && vite build && npm run build:server",
+    "build:server": "esbuild server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/index.mjs",
+    "start": "node dist-server/index.mjs",
     "preview": "vite preview",
-    "deploy": "npm run build && gh-pages -d dist"
+    "deploy": "VITE_BASE=/arcada-planner/ vite build && gh-pages -d dist"
   },
   "dependencies": {
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^4.3.0",
+    "esbuild": "^0.28.2",
+    "gh-pages": "^6.3.0",
     "konva": "^9.3.6",
     "lucide-react": "^0.460.0",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
     "react-konva": "^18.2.10",
-    "zustand": "^5.0.0"
-  },
-  "devDependencies": {
-    "@types/react": "^18.3.0",
-    "@types/react-dom": "^18.3.0",
-    "@vitejs/plugin-react": "^4.3.0",
-    "gh-pages": "^6.3.0",
     "typescript": "^5.6.0",
-    "vite": "^5.4.0"
+    "vite": "^5.4.0",
+    "zustand": "^5.0.0"
   }
 }

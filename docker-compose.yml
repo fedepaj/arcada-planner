@@ -1,0 +1,16 @@
+services:
+  arcada:
+    build: .
+    image: arcada-planner-cooperative:latest
+    container_name: arcada-planner
+    restart: unless-stopped
+    ports:
+      - "8080:8080"            # open http://<your-server>:8080
+    environment:
+      # Shared password for everyone in the house. Leave empty to disable the login.
+      APP_PASSWORD: ""
+      # How many daily backups to keep per layout (in ./data/backups)
+      BACKUP_KEEP: "14"
+      TZ: Europe/Vilnius
+    volumes:
+      - ./data:/data           # all layouts + daily backups live here

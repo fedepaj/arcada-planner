@@ -1,0 +1,191 @@
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, Copy, Download, FilePlus2, Layers, Pencil, Trash2, Check, X } from 'lucide-react';
+import {
+  usePresence, joinVersion, createVersion, renameVersion, deleteVersion, setProfile, PROFILE_COLORS,
+} from '../sync/client';
+
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  return (parts[0][0] + (parts[1]?.[0] ?? '')).toUpperCase();
+}
+
+function timeAgo(iso: string) {
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+// ── Layout versions dropdown ──────────────────────────────────
+function VersionMenu() {
+  const versions = usePresence(s => s.versions);
+  const versionId = usePresence(s => s.versionId);
+  const peers = usePresence(s => s.peers);
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const fn = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) { setOpen(false); setEditing(null); } };
+    document.addEventListener('pointerdown', fn);
+    return () => document.removeEventListener('pointerdown', fn);
+  }, [open]);
+
+  const current = versions.find(v => v.id === versionId);
+
+  const startRename = (id: string, name: string) => { setEditing(id); setDraft(name); };
+  const commitRename = () => {
+    if (editing && draft.trim()) renameVersion(editing, draft.trim());
+    setEditing(null);
+  };
+
+  const newLayout = (copy: boolean) => {
+    const base = copy ? `${current?.name ?? 'Layout'} (copy)` : `Layout ${versions.length + 1}`;
+    createVersion(base, copy);
+    setOpen(false);
+  };
+
+  return (
+    <div className="version-menu" ref={ref}>
+      <button className="version-current" onClick={() => setOpen(o => !o)} title="Switch layout version">
+        <Layers size={16} />
+        <span className="version-name">{current?.name ?? 'Loading…'}</span>
+        <ChevronDown size={14} className={'chev' + (open ? ' up' : '')} />
+      </button>
+
+      {open && (
+        <div className="version-dropdown">
+          <div className="vd-title">Layout versions</div>
+          <ul>
+            {versions.map(v => {
+              const here = peers.filter(p => p.versionId === v.id);
+              return (
+                <li key={v.id} className={v.id === versionId ? 'active' : ''}>
+                  {editing === v.id ? (
+                    <form className="vd-rename" onSubmit={e => { e.preventDefault(); commitRename(); }}>
+                      <input autoFocus value={draft} maxLength={60} onChange={e => setDraft(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Escape') setEditing(null); }} />
+                      <button type="submit" title="Save"><Check size={14} /></button>
+                      <button type="button" title="Cancel" onClick={() => setEditing(null)}><X size={14} /></button>
+                    </form>
+                  ) : (
+                    <>
+                      <button className="vd-pick" onClick={() => { joinVersion(v.id); setOpen(false); }}>
+                        <span className="vd-name">{v.name}</span>
+                        <span className="vd-meta">
+                          edited {timeAgo(v.updatedAt)}
+                          {here.map(p => <i key={p.id} className="vd-dot" style={{ background: p.color }} title={`${p.name} is here`} />)}
+                        </span>
+                      </button>
+                      <button className="vd-icon" title="Rename" onClick={() => startRename(v.id, v.name)}><Pencil size={13} /></button>
+                      <button className="vd-icon danger" title="Delete" disabled={versions.length <= 1}
+                        onClick={() => { if (confirm(`Delete layout "${v.name}"? This removes it for everyone.`)) deleteVersion(v.id); }}>
+                        <Trash2 size={13} />
+                      </button>
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <div className="vd-actions">
+            <button onClick={() => newLayout(true)}><Copy size={14} /> Duplicate current</button>
+            <button onClick={() => newLayout(false)}><FilePlus2 size={14} /> New blank layout</button>
+            {versionId && (
+              <a href={`${import.meta.env.BASE_URL}api/versions/${versionId}/export`} onClick={() => setOpen(false)}>
+                <Download size={14} /> Download as .arcada
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Profile (name + colour) ───────────────────────────────────
+export function ProfileDialog({ onClose }: { onClose?: () => void }) {
+  const me = usePresence(s => s.me);
+  const [name, setName] = useState(me.name);
+  const [color, setColor] = useState(me.color);
+  const save = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setProfile(name, color);
+    onClose?.();
+  };
+  return (
+    <div className="help-overlay" onClick={() => onClose?.()}>
+      <form className="help-box profile-box" onClick={e => e.stopPropagation()} onSubmit={save}>
+        <h3>Who's designing?</h3>
+        <p className="profile-hint">Your name and colour are shown to others editing the plan with you.</p>
+        <input className="profile-name" autoFocus placeholder="Your name" value={name} maxLength={24}
+          onChange={e => setName(e.target.value)} />
+        <div className="profile-colors">
+          {PROFILE_COLORS.map(c => (
+            <button type="button" key={c} className={'swatch' + (c === color ? ' on' : '')} style={{ background: c }}
+              onClick={() => setColor(c)} aria-label={c} />
+          ))}
+        </div>
+        <button type="submit" disabled={!name.trim()}>Start designing</button>
+      </form>
+    </div>
+  );
+}
+
+// ── Who's online ──────────────────────────────────────────────
+function Presence({ onEditProfile }: { onEditProfile: () => void }) {
+  const status = usePresence(s => s.status);
+  const me = usePresence(s => s.me);
+  const peers = usePresence(s => s.peers);
+  const versionId = usePresence(s => s.versionId);
+  const here = peers.filter(p => p.versionId === versionId);
+  const label = status === 'online' ? 'Live' : status === 'connecting' ? 'Connecting…' : 'Reconnecting…';
+
+  return (
+    <div className="presence">
+      <span className={'conn-dot ' + status} title={label} />
+      <span className="conn-label">{label}</span>
+      <div className="avatars">
+        <button className="avatar me" style={{ background: me.color }} title={`You (${me.name || 'Guest'}) — click to change`} onClick={onEditProfile}>
+          {initials(me.name || 'Guest')}
+        </button>
+        {here.map(p => (
+          <span key={p.id} className="avatar" style={{ background: p.color }} title={`${p.name} is editing this layout`}>
+            {initials(p.name)}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function TopBar() {
+  const serverSeen = usePresence(s => s.serverSeen);
+  const meName = usePresence(s => s.me.name);
+  const [profileOpen, setProfileOpen] = useState(false);
+
+  if (!serverSeen) {
+    return (
+      <div className="top-bar">
+        <div className="presence local" title="No collaboration server found — changes stay in this browser. Use Save to keep a file.">
+          <span className="conn-dot offline" /> <span className="conn-label">Local mode</span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="top-bar">
+        <VersionMenu />
+        <Presence onEditProfile={() => setProfileOpen(true)} />
+      </div>
+      {(profileOpen || !meName) && <ProfileDialog onClose={meName ? () => setProfileOpen(false) : undefined} />}
+    </>
+  );
+}
